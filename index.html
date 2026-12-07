@@ -131,11 +131,14 @@
     <!-- Canvas Tuyết Rơi -->
     <canvas id="snow-canvas"></canvas>
 
+    <!-- Nhạc nền tự động phát (không muted; trình duyệt hỗ trợ sẽ phát ngay) -->
+    <audio id="bg-music" src="./music.mp3" autoplay loop preload="auto"></audio>
+
     <!-- Nút tròn Bật / Tắt nhạc Giáng Sinh nổi ở góc dưới bên phải -->
     <div style="bottom: 24px; right: 24px;" class="fixed z-30 flex items-center gap-2.5">
         <span id="music-hint"
             class="hidden px-3 py-1.5 rounded-full bg-pine-900/95 border border-festive-gold/40 text-festive-gold text-xs font-medium shadow-lg backdrop-blur-md pointer-events-none select-none animate-pulse">
-            Chạm vào trang để bật nhạc 🎵
+            Nhấn vào trang để phát nhạc 🎵
         </span>
         <button id="music-toggle-btn" type="button" title="Bật / Tắt nhạc Giáng Sinh"
             aria-label="Bật hoặc tắt nhạc Giáng Sinh"
@@ -532,10 +535,11 @@
         const musicHint = document.getElementById('music-hint');
         const musicIconOn = document.getElementById('music-icon-on');
         const musicIconOff = document.getElementById('music-icon-off');
+        const bgMusicEl = document.getElementById('bg-music');
 
         let isMusicPlaying = false;
         let isStartingMusic = false;
-        let isAwaitingUnmute = false;
+        let isBlockedByAutoplay = false;
         let userExplicitlyMuted = false;
         let htmlAudio = null;
         let audioCtx = null;
@@ -598,12 +602,12 @@
         ];
 
         function updateMusicUI() {
-            if (isMusicPlaying && !isAwaitingUnmute) {
+            if (isMusicPlaying) {
                 musicIconOn.classList.remove('hidden');
                 musicIconOff.classList.add('hidden');
                 musicToggleBtn.classList.add('music-playing', 'border-festive-gold', 'bg-pine-800');
                 musicHint.classList.add('hidden');
-            } else if (isAwaitingUnmute && !userExplicitlyMuted) {
+            } else if (isBlockedByAutoplay && !userExplicitlyMuted) {
                 musicIconOn.classList.add('hidden');
                 musicIconOff.classList.remove('hidden');
                 musicToggleBtn.classList.add('music-playing', 'border-festive-gold', 'bg-pine-800');
@@ -661,22 +665,42 @@
             melodyTimer = setTimeout(scheduleNextNote, note.d * 1000);
         }
 
+        const interactionEvents = ['click', 'touchend', 'mouseup', 'keydown'];
+
+        function removeInteractionListeners() {
+            interactionEvents.forEach(evt => {
+                document.removeEventListener(evt, handleFirstInteraction, true);
+            });
+        }
+
         async function startMusic() {
-            if ((isMusicPlaying && !isAwaitingUnmute) || isStartingMusic) return;
+            if (isMusicPlaying || isStartingMusic) return;
             isStartingMusic = true;
 
             try {
-                // Ưu tiên phát file MP3 nếu chủ trang web có điền MUSIC_URL
+                // Ưu tiên phát file MP3 nếu chủ trang web có điền MUSIC_URL (luôn không muted)
                 if (MUSIC_URL && MUSIC_URL.trim() !== "") {
                     try {
-                        if (htmlAudio && htmlAudio.error) {
-                            htmlAudio = null;
-                        }
+                        const targetSrc = MUSIC_URL.trim();
                         if (!htmlAudio) {
-                            htmlAudio = new Audio(MUSIC_URL.trim());
-                            htmlAudio.preload = 'auto';
+                            htmlAudio = bgMusicEl || new Audio(targetSrc);
+                            if (htmlAudio.getAttribute('src') !== targetSrc) {
+                                htmlAudio.src = targetSrc;
+                            }
                             htmlAudio.loop = true;
+                            htmlAudio.muted = false;
                             htmlAudio.volume = 0.45;
+                            htmlAudio.addEventListener('playing', () => {
+                                if (!userExplicitlyMuted && !htmlAudio.muted) {
+                                    isMusicPlaying = true;
+                                    isBlockedByAutoplay = false;
+                                    removeInteractionListeners();
+                                    updateMusicUI();
+                                }
+                            });
+                        }
+                        if (htmlAudio.error) {
+                            htmlAudio.load();
                         }
                         htmlAudio.muted = false;
                         await htmlAudio.play();
@@ -685,27 +709,22 @@
                             return;
                         }
                         isMusicPlaying = true;
-                        isAwaitingUnmute = false;
+                        isBlockedByAutoplay = false;
+                        removeInteractionListeners();
                         updateMusicUI();
                         return;
                     } catch (err) {
-                        // Nếu trình duyệt chặn tự động phát có tiếng khi chưa có tương tác,
-                        // phát ở chế độ muted trước (được phép) rồi tự mở tiếng ngay khi chạm/nhấp.
+                        // Trình duyệt chặn autoplay có âm thanh -> giữ nguyên không muted và đợi cử chỉ hợp lệ
                         if (err && err.name === 'NotAllowedError') {
-                            try {
-                                htmlAudio.muted = true;
-                                await htmlAudio.play();
-                            } catch (_) {
-                                // Một số trình duyệt rất khắt khe vẫn chờ cử chỉ đầu tiên
-                            }
-                            isAwaitingUnmute = true;
+                            isBlockedByAutoplay = true;
                             isMusicPlaying = false;
                             updateMusicUI();
                             return;
                         }
-                        htmlAudio = null;
                         console.warn('Không phát được file nhạc tại MUSIC_URL (file rỗng, hỏng hoặc không tìm thấy), chuyển sang hộp nhạc mặc định:', err);
                     }
+                } else if (bgMusicEl) {
+                    bgMusicEl.pause();
                 }
 
                 // Phát hộp nhạc Giáng Sinh bằng Web Audio API
@@ -720,15 +739,16 @@
                     if (userExplicitlyMuted) return;
                     if (audioCtx.state === 'running') {
                         isMusicPlaying = true;
-                        isAwaitingUnmute = false;
+                        isBlockedByAutoplay = false;
+                        removeInteractionListeners();
                         updateMusicUI();
                         scheduleNextNote();
                     } else {
-                        isAwaitingUnmute = true;
+                        isBlockedByAutoplay = true;
                         updateMusicUI();
                     }
                 } catch (err) {
-                    isAwaitingUnmute = true;
+                    isBlockedByAutoplay = true;
                     updateMusicUI();
                 }
             } finally {
@@ -738,7 +758,7 @@
 
         function stopMusic() {
             isMusicPlaying = false;
-            isAwaitingUnmute = false;
+            isBlockedByAutoplay = false;
             if (melodyTimer) {
                 clearTimeout(melodyTimer);
                 melodyTimer = null;
@@ -749,27 +769,10 @@
             updateMusicUI();
         }
 
-        function unlockAudioOnInteraction() {
-            if (userExplicitlyMuted || (isMusicPlaying && !isAwaitingUnmute)) return;
-            if (htmlAudio && !htmlAudio.error && htmlAudio.muted) {
-                htmlAudio.muted = false;
-                if (!htmlAudio.paused) {
-                    isMusicPlaying = true;
-                    isAwaitingUnmute = false;
-                    updateMusicUI();
-                    return;
-                }
-            }
-            startMusic();
-        }
-
         // Bấm nút tròn ở góc dưới bên phải để Bật / Tắt nhạc
         musicToggleBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (isAwaitingUnmute) {
-                userExplicitlyMuted = false;
-                unlockAudioOnInteraction();
-            } else if (isMusicPlaying) {
+            if (isMusicPlaying) {
                 userExplicitlyMuted = true;
                 stopMusic();
             } else {
@@ -778,16 +781,14 @@
             }
         });
 
-        // Tự động mở tiếng ngay ở lần chạm/nhấn đầu tiên nếu trình duyệt chặn autoplay có âm thanh
-        const interactionEvents = ['pointerdown', 'touchstart', 'keydown', 'click'];
+        // Tự động phát nhạc ngay ở cử chỉ hợp lệ đầu tiên (chỉ gỡ listener sau khi phát thành công)
         function handleFirstInteraction(e) {
             if (e && e.target && e.target.closest && e.target.closest('#music-toggle-btn')) {
                 return;
             }
-            interactionEvents.forEach(evt => {
-                document.removeEventListener(evt, handleFirstInteraction, true);
-            });
-            unlockAudioOnInteraction();
+            if (!isMusicPlaying && !userExplicitlyMuted) {
+                startMusic();
+            }
         }
         interactionEvents.forEach(evt => {
             document.addEventListener(evt, handleFirstInteraction, { capture: true });
