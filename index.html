@@ -5,6 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Điều Ước Giáng Sinh Bí Mật 🎄</title>
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts: Inter & Playfair Display -->
@@ -130,12 +132,18 @@
     <canvas id="snow-canvas"></canvas>
 
     <!-- Nút tròn Bật / Tắt nhạc Giáng Sinh nổi ở góc dưới bên phải -->
-    <button id="music-toggle-btn" type="button" title="Bật / Tắt nhạc Giáng Sinh"
-        aria-label="Bật hoặc tắt nhạc Giáng Sinh" style="bottom: 24px; right: 24px;"
-        class="fixed z-30 w-12 h-12 rounded-full bg-pine-900/90 border border-festive-gold/50 text-festive-gold hover:bg-pine-800 hover:border-festive-gold hover:scale-105 active:scale-95 flex items-center justify-center transition-all shadow-xl backdrop-blur-md cursor-pointer">
-        <i id="music-icon-off" data-lucide="volume-x" class="w-5 h-5"></i>
-        <i id="music-icon-on" data-lucide="volume-2" class="w-5 h-5 hidden"></i>
-    </button>
+    <div style="bottom: 24px; right: 24px;" class="fixed z-30 flex items-center gap-2.5">
+        <span id="music-hint"
+            class="hidden px-3 py-1.5 rounded-full bg-pine-900/95 border border-festive-gold/40 text-festive-gold text-xs font-medium shadow-lg backdrop-blur-md pointer-events-none select-none animate-pulse">
+            Chạm vào trang để bật nhạc 🎵
+        </span>
+        <button id="music-toggle-btn" type="button" title="Bật / Tắt nhạc Giáng Sinh"
+            aria-label="Bật hoặc tắt nhạc Giáng Sinh"
+            class="w-12 h-12 rounded-full bg-pine-900/90 border border-festive-gold/50 text-festive-gold hover:bg-pine-800 hover:border-festive-gold hover:scale-105 active:scale-95 flex items-center justify-center transition-all shadow-xl backdrop-blur-md cursor-pointer">
+            <i id="music-icon-off" data-lucide="volume-x" class="w-5 h-5"></i>
+            <i id="music-icon-on" data-lucide="volume-2" class="w-5 h-5 hidden"></i>
+        </button>
+    </div>
 
     <!-- Main Container -->
     <main class="relative z-10 max-w-2xl mx-auto px-4 py-10 sm:py-16">
@@ -429,23 +437,21 @@
                     formContainer.classList.add('hidden');
                     successContainer.classList.remove('hidden');
                 } else {
-                    // Gửi thực tế qua FormSubmit AJAX API (hoàn toàn ẩn danh người gửi)
-                    const payload = {
-                        _subject: `🎄 Điều ước Giáng Sinh mới từ: ${fullName}`,
-                        _template: 'table',
-                        _captcha: 'false',
-                        'Họ và tên người nhận': fullName,
-                        'Danh sách quà mong ước': formattedWishlist,
-                        'Ghi chú thêm': notes || 'Không có ghi chú'
-                    };
+                    // Gửi thực tế qua FormSubmit AJAX API bằng FormData (tránh CORS preflight OPTIONS)
+                    const formData = new FormData();
+                    formData.append('_subject', `🎄 Điều ước Giáng Sinh mới từ: ${fullName}`);
+                    formData.append('_template', 'table');
+                    formData.append('_captcha', 'false');
+                    formData.append('Họ và tên người nhận', fullName);
+                    formData.append('Danh sách quà mong ước', formattedWishlist);
+                    formData.append('Ghi chú thêm', notes || 'Không có ghi chú');
 
-                    const response = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(targetEmail)}`, {
+                    const response = await fetch(`https://formsubmit.co/ajax/${targetEmail}`, {
                         method: 'POST',
                         headers: {
-                            'Content-Type': 'application/json',
                             'Accept': 'application/json'
                         },
-                        body: JSON.stringify(payload)
+                        body: formData
                     });
 
                     const result = await response.json();
@@ -486,11 +492,13 @@
          * ============================================================================
          */
         const musicToggleBtn = document.getElementById('music-toggle-btn');
+        const musicHint = document.getElementById('music-hint');
         const musicIconOn = document.getElementById('music-icon-on');
         const musicIconOff = document.getElementById('music-icon-off');
 
         let isMusicPlaying = false;
         let isStartingMusic = false;
+        let isAwaitingUnmute = false;
         let userExplicitlyMuted = false;
         let htmlAudio = null;
         let audioCtx = null;
@@ -553,14 +561,21 @@
         ];
 
         function updateMusicUI() {
-            if (isMusicPlaying) {
+            if (isMusicPlaying && !isAwaitingUnmute) {
                 musicIconOn.classList.remove('hidden');
                 musicIconOff.classList.add('hidden');
                 musicToggleBtn.classList.add('music-playing', 'border-festive-gold', 'bg-pine-800');
+                musicHint.classList.add('hidden');
+            } else if (isAwaitingUnmute && !userExplicitlyMuted) {
+                musicIconOn.classList.add('hidden');
+                musicIconOff.classList.remove('hidden');
+                musicToggleBtn.classList.add('music-playing', 'border-festive-gold', 'bg-pine-800');
+                musicHint.classList.remove('hidden');
             } else {
                 musicIconOn.classList.add('hidden');
                 musicIconOff.classList.remove('hidden');
                 musicToggleBtn.classList.remove('music-playing', 'border-festive-gold', 'bg-pine-800');
+                musicHint.classList.add('hidden');
             }
         }
 
@@ -610,7 +625,7 @@
         }
 
         async function startMusic() {
-            if (isMusicPlaying || isStartingMusic) return;
+            if ((isMusicPlaying && !isAwaitingUnmute) || isStartingMusic) return;
             isStartingMusic = true;
 
             try {
@@ -626,19 +641,29 @@
                             htmlAudio.loop = true;
                             htmlAudio.volume = 0.45;
                         }
+                        htmlAudio.muted = false;
                         await htmlAudio.play();
                         if (userExplicitlyMuted) {
                             htmlAudio.pause();
                             return;
                         }
                         isMusicPlaying = true;
+                        isAwaitingUnmute = false;
                         updateMusicUI();
                         return;
                     } catch (err) {
-                        // Nếu trình duyệt chặn autoplay khi chưa có tương tác người dùng,
-                        // giữ nguyên MUSIC_URL để phát khi người dùng click/chạm lần đầu.
+                        // Nếu trình duyệt chặn tự động phát có tiếng khi chưa có tương tác,
+                        // phát ở chế độ muted trước (được phép) rồi tự mở tiếng ngay khi chạm/nhấp.
                         if (err && err.name === 'NotAllowedError') {
-                            console.info('Trình duyệt tạm chặn tự động phát MP3, sẽ phát ngay khi bạn chạm/nhấp vào trang.');
+                            try {
+                                htmlAudio.muted = true;
+                                await htmlAudio.play();
+                            } catch (_) {
+                                // Một số trình duyệt rất khắt khe vẫn chờ cử chỉ đầu tiên
+                            }
+                            isAwaitingUnmute = true;
+                            isMusicPlaying = false;
+                            updateMusicUI();
                             return;
                         }
                         htmlAudio = null;
@@ -658,11 +683,16 @@
                     if (userExplicitlyMuted) return;
                     if (audioCtx.state === 'running') {
                         isMusicPlaying = true;
+                        isAwaitingUnmute = false;
                         updateMusicUI();
                         scheduleNextNote();
+                    } else {
+                        isAwaitingUnmute = true;
+                        updateMusicUI();
                     }
                 } catch (err) {
-                    console.warn('Trình duyệt tạm chặn tự động phát âm thanh:', err);
+                    isAwaitingUnmute = true;
+                    updateMusicUI();
                 }
             } finally {
                 isStartingMusic = false;
@@ -671,6 +701,7 @@
 
         function stopMusic() {
             isMusicPlaying = false;
+            isAwaitingUnmute = false;
             if (melodyTimer) {
                 clearTimeout(melodyTimer);
                 melodyTimer = null;
@@ -681,10 +712,27 @@
             updateMusicUI();
         }
 
+        function unlockAudioOnInteraction() {
+            if (userExplicitlyMuted || (isMusicPlaying && !isAwaitingUnmute)) return;
+            if (htmlAudio && !htmlAudio.error && htmlAudio.muted) {
+                htmlAudio.muted = false;
+                if (!htmlAudio.paused) {
+                    isMusicPlaying = true;
+                    isAwaitingUnmute = false;
+                    updateMusicUI();
+                    return;
+                }
+            }
+            startMusic();
+        }
+
         // Bấm nút tròn ở góc dưới bên phải để Bật / Tắt nhạc
         musicToggleBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (isMusicPlaying) {
+            if (isAwaitingUnmute) {
+                userExplicitlyMuted = false;
+                unlockAudioOnInteraction();
+            } else if (isMusicPlaying) {
                 userExplicitlyMuted = true;
                 stopMusic();
             } else {
@@ -693,21 +741,19 @@
             }
         });
 
-        // Tự động bật nhạc nhẹ nhàng ở lần chạm/click đầu tiên nếu trình duyệt chặn autoplay khi tải trang
+        // Tự động mở tiếng ngay ở lần chạm/nhấn đầu tiên nếu trình duyệt chặn autoplay có âm thanh
+        const interactionEvents = ['pointerdown', 'touchstart', 'keydown', 'click'];
         function handleFirstInteraction(e) {
-            // Tránh xung đột touchstart + click khi bấm trực tiếp nút bật/tắt nhạc trên điện thoại
             if (e && e.target && e.target.closest && e.target.closest('#music-toggle-btn')) {
                 return;
             }
-            ['click', 'touchstart', 'keydown'].forEach(evt => {
-                document.removeEventListener(evt, handleFirstInteraction);
+            interactionEvents.forEach(evt => {
+                document.removeEventListener(evt, handleFirstInteraction, true);
             });
-            if (!isMusicPlaying && !userExplicitlyMuted) {
-                startMusic();
-            }
+            unlockAudioOnInteraction();
         }
-        ['click', 'touchstart', 'keydown'].forEach(evt => {
-            document.addEventListener(evt, handleFirstInteraction);
+        interactionEvents.forEach(evt => {
+            document.addEventListener(evt, handleFirstInteraction, { capture: true });
         });
 
         /**
@@ -765,12 +811,13 @@
             createSnowflakes();
         });
 
+        // Thử tự động bật nhạc ngay khi trang tải xong DOM (trình duyệt cho phép sẽ phát luôn)
+        startMusic();
+
         window.onload = function () {
             resizeCanvas();
             createSnowflakes();
             animateSnow();
-            // Thử tự động bật nhạc nền nhẹ nhàng (nếu trình duyệt cho phép)
-            startMusic();
         };
     </script>
 </body>
